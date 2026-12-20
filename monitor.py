@@ -120,7 +120,9 @@ def log_article(source, title, link, summary='', published_parsed=None):
                 entries = json.load(f)
         limite = (now - timedelta(days=LOG_DAYS)).isoformat()
         entries = [e for e in entries if e.get('sent_at', '') >= limite]
-        if any(e.get('link') == link for e in entries):
+        def _norm(u):
+            return (u or '').replace('://m.tuttoreggina.com/', '://www.tuttoreggina.com/')
+        if any(_norm(e.get('link')) == _norm(link) for e in entries):
             return
         published = ''
         if published_parsed:
@@ -140,6 +142,20 @@ def log_article(source, title, link, summary='', published_parsed=None):
             json.dump(entries, f, ensure_ascii=False, indent=1)
     except Exception as e:
         print(f"Errore registro articoli: {e}")
+
+
+# Il feed di TuttoReggina riporta lo stesso articolo a volte con indirizzo www e a volte con indirizzo m.:
+# senza questa regola il bot li considera due articoli diversi e li manda due volte.
+TUTTOREGGINA_ID_RE = re.compile(r'^https?://(?:www|m)\.tuttoreggina\.com/(\?action=read&idnotizia=\d+)$')
+
+
+def id_variants(article_id):
+    """Restituisce tutti gli identificatori che indicano lo stesso articolo."""
+    m = TUTTOREGGINA_ID_RE.match(article_id)
+    if not m:
+        return {article_id}
+    tail = m.group(1)
+    return {f'https://www.tuttoreggina.com/{tail}', f'https://m.tuttoreggina.com/{tail}'}
 
 
 def load_seen():
@@ -264,10 +280,11 @@ def check_feeds(seen, is_first_run):
                 article_id = entry.get('id') or entry.get('link')
                 if not article_id:
                     continue
-                if article_id in seen:
+                variants = id_variants(article_id)
+                if variants & seen or variants & new_seen:
                     continue
 
-                new_seen.add(article_id)
+                new_seen |= variants
 
                 if is_first_run:
                     continue
