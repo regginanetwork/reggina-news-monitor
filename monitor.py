@@ -7,6 +7,8 @@ from bs4 import BeautifulSoup
 import json
 import os
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 TELEGRAM_TOKEN = os.environ.get('TELEGRAM_TOKEN')
 TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID')
@@ -84,6 +86,60 @@ CITYNOW_MAX_ARTICLES = 15
 
 SEEN_FILE = 'seen_articles.json'
 LND_COMUNICATI_URL = 'https://lnd.it/seried/comunicati/'
+
+# Registro degli articoli inviati su Telegram, usato per la sintesi serale.
+# Contiene solo gli articoli inviati (mai i comunicati LND in PDF). Si tengono gli ultimi 14 giorni.
+LOG_FILE = 'articoli_log.json'
+LOG_DAYS = 14
+LOG_SUMMARY_MAX_CHARS = 300
+# Fonti che arrivano su Telegram ma non devono entrare nella sintesi serale
+LOG_EXCLUDED_SOURCES = {'LND Serie D'}
+ROME = ZoneInfo('Europe/Rome')
+
+
+def _clean_summary(text):
+    """Toglie i tag HTML e accorcia l'estratto del feed."""
+    if not text:
+        return ''
+    text = re.sub(r'<[^>]+>', ' ', html.unescape(text))
+    text = re.sub(r'\s+', ' ', text).strip()
+    if len(text) > LOG_SUMMARY_MAX_CHARS:
+        text = text[:LOG_SUMMARY_MAX_CHARS].rsplit(' ', 1)[0] + '…'
+    return text
+
+
+def log_article(source, title, link, summary='', published_parsed=None):
+    """Aggiunge un articolo inviato al registro per la sintesi serale. Non deve mai bloccare il bot."""
+    if source in LOG_EXCLUDED_SOURCES:
+        return
+    try:
+        now = datetime.now(ROME)
+        entries = []
+        if os.path.exists(LOG_FILE):
+            with open(LOG_FILE, 'r', encoding='utf-8') as f:
+                entries = json.load(f)
+        limite = (now - timedelta(days=LOG_DAYS)).isoformat()
+        entries = [e for e in entries if e.get('sent_at', '') >= limite]
+        if any(e.get('link') == link for e in entries):
+            return
+        published = ''
+        if published_parsed:
+            published = datetime.fromtimestamp(
+                calendar.timegm(published_parsed), ROME
+            ).isoformat(timespec='minutes')
+        entries.append({
+            'sent_at': now.isoformat(timespec='seconds'),
+            'giorno': now.strftime('%Y-%m-%d'),
+            'source': source,
+            'title': title,
+            'link': link,
+            'summary': _clean_summary(summary),
+            'published': published,
+        })
+        with open(LOG_FILE, 'w', encoding='utf-8') as f:
+            json.dump(entries, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"Errore registro articoli: {e}")
 
 
 def load_seen():
@@ -224,6 +280,11 @@ def check_feeds(seen, is_first_run):
                 message = f"📰 <b>{source}</b>\n\n{title}\n\n{link}"
                 send_telegram(message)
                 print(f"Inviato: {title}")
+                log_article(
+                    source, title, link,
+                    entry.get('summary', ''),
+                    entry.get('published_parsed') or entry.get('updated_parsed'),
+                )
 
                 # Formazioni ufficiali: avvia il post sul canale WhatsApp
                 if is_lineup_article(source, entry):
@@ -317,6 +378,7 @@ def check_citynow(seen, is_first_run):
             message = f"📰 <b>{CITYNOW_SOURCE}</b>\n\n{articolo['title']}\n\n{articolo['link']}"
             send_telegram(message)
             print(f"Inviato: {articolo['title']}")
+            log_article(CITYNOW_SOURCE, articolo['title'], articolo['link'])
     except Exception as e:
         print(f"Errore con {CITYNOW_SOURCE}: {e}")
     return new_seen
