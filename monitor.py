@@ -65,6 +65,15 @@ RSS_FEEDS = [
         'url': 'https://www.reggina1914.it/feed/',
         'filter': False
     },
+    # Il Calcio Calabrese, feed della sola sezione Reggina.
+    # max_age_hours: gli articoli più vecchi si segnano come visti senza inviarli
+    # (evita che al primo passaggio arrivino tutti insieme quelli già pubblicati).
+    {
+        'source': 'Il Calcio Calabrese',
+        'url': 'https://www.ilcalciocalabrese.it/rss/?section=18',
+        'filter': False,
+        'max_age_hours': 48
+    },
     # Nuova fonte: news redazionali LND Serie D
     {
         'source': 'LND Serie D',
@@ -146,16 +155,18 @@ def log_article(source, title, link, summary='', published_parsed=None):
 
 # Il feed di TuttoReggina riporta lo stesso articolo a volte con indirizzo www e a volte con indirizzo m.:
 # senza questa regola il bot li considera due articoli diversi e li manda due volte.
-TUTTOREGGINA_ID_RE = re.compile(r'^https?://(?:www|m)\.tuttoreggina\.com/(\?action=read&idnotizia=\d+)$')
+TMW_ID_RE = re.compile(
+    r'^https?://(?:www|m)\.(tuttoreggina\.com|ilcalciocalabrese\.it)/(\?action=read&idnotizia=\d+)$'
+)
 
 
 def id_variants(article_id):
     """Restituisce tutti gli identificatori che indicano lo stesso articolo."""
-    m = TUTTOREGGINA_ID_RE.match(article_id)
+    m = TMW_ID_RE.match(article_id)
     if not m:
         return {article_id}
-    tail = m.group(1)
-    return {f'https://www.tuttoreggina.com/{tail}', f'https://m.tuttoreggina.com/{tail}'}
+    domain, tail = m.groups()
+    return {f'https://www.{domain}/{tail}', f'https://m.{domain}/{tail}'}
 
 
 def load_seen():
@@ -290,6 +301,10 @@ def check_feeds(seen, is_first_run):
                     continue
 
                 if do_filter and not is_relevant(entry):
+                    continue
+
+                max_age = feed_config.get('max_age_hours')
+                if max_age and not is_recent(entry, max_age * 60):
                     continue
 
                 title = entry.get('title', 'Nessun titolo')
