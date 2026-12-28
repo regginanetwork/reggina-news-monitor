@@ -74,6 +74,13 @@ RSS_FEEDS = [
         'filter': False,
         'max_age_hours': 48
     },
+    # Gazzetta del Sud, edizione di Reggio: feed generale, filtrato da is_reggina_gazzetta().
+    {
+        'source': 'Gazzetta del Sud',
+        'url': 'https://feedpress.me/gsud_hp_reggio',
+        'filter': 'gazzetta',
+        'max_age_hours': 48
+    },
     # Nuova fonte: news redazionali LND Serie D
     {
         'source': 'LND Serie D',
@@ -102,7 +109,8 @@ LOG_FILE = 'articoli_log.json'
 LOG_DAYS = 14
 LOG_SUMMARY_MAX_CHARS = 300
 # Fonti che arrivano su Telegram ma non devono entrare nella sintesi serale
-LOG_EXCLUDED_SOURCES = {'LND Serie D'}
+# (Gazzetta del Sud: il sito non consente la lettura automatica degli articoli)
+LOG_EXCLUDED_SOURCES = {'LND Serie D', 'Gazzetta del Sud'}
 ROME = ZoneInfo('Europe/Rome')
 
 
@@ -188,6 +196,20 @@ def is_relevant(entry):
         entry.get('link', '')
     ).lower()
     return any(kw in text for kw in KEYWORDS)
+
+
+# Nome di una partita nel titolo, ad esempio "Gela-Reggina". Con la R maiuscola e il trattino,
+# per non prendere l'aggettivo ("la provincia reggina").
+PARTITA_RE = re.compile(r'\w-Reggina\b|\bReggina-\w')
+
+
+def is_reggina_gazzetta(entry):
+    """Sezioni calcio e sport: basta "reggina" nel titolo, nell'estratto o nell'indirizzo.
+    Altre sezioni: passa solo se il titolo contiene il nome di una partita."""
+    link = entry.get('link', '')
+    if '/articoli/calcio/' in link or '/articoli/sport/' in link:
+        return is_relevant(entry)
+    return bool(PARTITA_RE.search(entry.get('title', '')))
 
 
 def send_telegram(message):
@@ -300,7 +322,8 @@ def check_feeds(seen, is_first_run):
                 if is_first_run:
                     continue
 
-                if do_filter and not is_relevant(entry):
+                relevant = is_reggina_gazzetta if do_filter == 'gazzetta' else is_relevant
+                if do_filter and not relevant(entry):
                     continue
 
                 max_age = feed_config.get('max_age_hours')
@@ -309,6 +332,8 @@ def check_feeds(seen, is_first_run):
 
                 title = entry.get('title', 'Nessun titolo')
                 link = entry.get('link', '')
+                if do_filter == 'gazzetta':
+                    link = link.split('?utm_')[0]  # toglie i codici di tracciamento
                 message = f"📰 <b>{source}</b>\n\n{title}\n\n{link}"
                 send_telegram(message)
                 print(f"Inviato: {title}")
