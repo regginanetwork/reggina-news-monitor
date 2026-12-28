@@ -47,8 +47,9 @@ RSS_FEEDS = [
     },
     {
         'source': 'Il Reggino',
-        'url': 'https://www.ilreggino.it/tag/reggina/feed/',
-        'filter': False
+        # feed di tutto il sito (il vecchio feed del tag Reggina non esiste più)
+        'url': 'https://www.ilreggino.it/sitemaps/reggino/rss',
+        'filter': 'generale'
     },
     {
         'source': 'Il Tifoso Reggino',
@@ -74,11 +75,11 @@ RSS_FEEDS = [
         'filter': False,
         'max_age_hours': 48
     },
-    # Gazzetta del Sud, edizione di Reggio: feed generale, filtrato da is_reggina_gazzetta().
+    # Gazzetta del Sud, edizione di Reggio: feed generale, filtrato da is_reggina_generale().
     {
         'source': 'Gazzetta del Sud',
         'url': 'https://feedpress.me/gsud_hp_reggio',
-        'filter': 'gazzetta',
+        'filter': 'generale',
         'max_age_hours': 48
     },
     # Nuova fonte: news redazionali LND Serie D
@@ -198,18 +199,17 @@ def is_relevant(entry):
     return any(kw in text for kw in KEYWORDS)
 
 
-# Nome di una partita nel titolo, ad esempio "Gela-Reggina". Con la R maiuscola e il trattino,
-# per non prendere l'aggettivo ("la provincia reggina").
-PARTITA_RE = re.compile(r'\w-Reggina\b|\bReggina-\w')
+# "Reggina" con la maiuscola, per non prendere l'aggettivo ("la provincia reggina").
+REGGINA_RE = re.compile(r'\bReggina\b')
 
 
-def is_reggina_gazzetta(entry):
-    """Sezioni calcio e sport: basta "reggina" nel titolo, nell'estratto o nell'indirizzo.
-    Altre sezioni: passa solo se il titolo contiene il nome di una partita."""
+def is_reggina_generale(entry):
+    """Per i feed di tutto il sito. Sezioni calcio e sport: basta "reggina" nel titolo, nell'estratto
+    o nell'indirizzo. Altre sezioni: passa solo se il titolo contiene "Reggina" con la maiuscola."""
     link = entry.get('link', '')
-    if '/articoli/calcio/' in link or '/articoli/sport/' in link:
+    if any(sezione in link for sezione in ('/calcio/', '/sport/', '/reggina/')):
         return is_relevant(entry)
-    return bool(PARTITA_RE.search(entry.get('title', '')))
+    return bool(REGGINA_RE.search(entry.get('title', '')))
 
 
 def send_telegram(message):
@@ -322,7 +322,7 @@ def check_feeds(seen, is_first_run):
                 if is_first_run:
                     continue
 
-                relevant = is_reggina_gazzetta if do_filter == 'gazzetta' else is_relevant
+                relevant = is_reggina_generale if do_filter == 'generale' else is_relevant
                 if do_filter and not relevant(entry):
                     continue
 
@@ -332,7 +332,7 @@ def check_feeds(seen, is_first_run):
 
                 title = entry.get('title', 'Nessun titolo')
                 link = entry.get('link', '')
-                if do_filter == 'gazzetta':
+                if do_filter == 'generale':
                     link = link.split('?utm_')[0]  # toglie i codici di tracciamento
                 message = f"📰 <b>{source}</b>\n\n{title}\n\n{link}"
                 send_telegram(message)
