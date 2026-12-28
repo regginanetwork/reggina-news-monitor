@@ -119,7 +119,7 @@ ROME = ZoneInfo('Europe/Rome')
 HEALTH_FILE = 'stato_fonti.json'
 HEALTH_DAYS = 3
 # Fonti per cui non si vuole l'avviso
-HEALTH_EXCLUDED_SOURCES = {'LND Comunicati', 'Reggina Ufficiale'}
+HEALTH_EXCLUDED_SOURCES = {'LND Comunicati', 'LND Serie D', 'Reggina Ufficiale'}
 # Articoli trovati in questa esecuzione, fonte per fonte
 source_counts = {}
 
