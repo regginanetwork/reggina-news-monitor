@@ -114,6 +114,15 @@ LOG_SUMMARY_MAX_CHARS = 300
 LOG_EXCLUDED_SOURCES = {'LND Serie D', 'Gazzetta del Sud'}
 ROME = ZoneInfo('Europe/Rome')
 
+# Avviso su Telegram se una fonte non restituisce nessun articolo per più di HEALTH_DAYS giorni.
+# Il file contiene solo le fonti che in questo momento non danno articoli.
+HEALTH_FILE = 'stato_fonti.json'
+HEALTH_DAYS = 3
+# Fonti per cui non si vuole l'avviso
+HEALTH_EXCLUDED_SOURCES = {'LND Comunicati', 'Reggina Ufficiale'}
+# Articoli trovati in questa esecuzione, fonte per fonte
+source_counts = {}
+
 
 def _clean_summary(text):
     """Toglie i tag HTML e accorcia l'estratto del feed."""
@@ -297,6 +306,35 @@ def trigger_workflow(workflow, input_name, link, title, label):
     return False
 
 
+def check_health(counts):
+    """Annota da quando una fonte non dà articoli e avvisa una sola volta dopo HEALTH_DAYS giorni.
+    Quando la fonte torna a funzionare l'annotazione si cancella. Non deve mai bloccare il bot."""
+    try:
+        now = datetime.now(ROME)
+        stato = {}
+        if os.path.exists(HEALTH_FILE):
+            with open(HEALTH_FILE, 'r', encoding='utf-8') as f:
+                stato = json.load(f)
+        nuovo = {}
+        for source, count in counts.items():
+            if count or source in HEALTH_EXCLUDED_SOURCES:
+                continue
+            voce = dict(stato.get(source) or {'dal': now.isoformat(timespec='seconds'), 'avvisato': False})
+            if not voce['avvisato'] and now - datetime.fromisoformat(voce['dal']) > timedelta(days=HEALTH_DAYS):
+                dal = datetime.fromisoformat(voce['dal']).strftime('%d/%m/%Y')
+                send_telegram(
+                    f"⚠️ <b>{source}: nessun articolo da più di {HEALTH_DAYS} giorni</b>\n\n"
+                    f"La fonte non restituisce articoli dal {dal}. Controllare l'indirizzo."
+                )
+                voce['avvisato'] = True
+            nuovo[source] = voce
+        if nuovo != stato:
+            with open(HEALTH_FILE, 'w', encoding='utf-8') as f:
+                json.dump(nuovo, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"Errore controllo fonti: {e}")
+
+
 def check_feeds(seen, is_first_run):
     new_seen = set()
 
@@ -304,9 +342,11 @@ def check_feeds(seen, is_first_run):
         source = feed_config['source']
         url = feed_config['url']
         do_filter = feed_config['filter']
+        source_counts[source] = 0
 
         try:
             feed = feedparser.parse(url)
+            source_counts[source] = len(feed.entries)
             print(f"{source}: trovati {len(feed.entries)} articoli nel feed")
 
             for entry in feed.entries[:15]:
@@ -413,8 +453,10 @@ def citynow_needs_baseline(seen):
 
 def check_citynow(seen, is_first_run):
     new_seen = set()
+    source_counts[CITYNOW_SOURCE] = 0
     try:
         articoli = fetch_citynow()
+        source_counts[CITYNOW_SOURCE] = len(articoli)
         print(f"{CITYNOW_SOURCE}: trovati {len(articoli)} articoli nella pagina")
         if not articoli:
             # Se succede, la struttura della pagina è cambiata: l'errore compare nel log dell'esecuzione
@@ -449,6 +491,7 @@ def check_lnd_comunicati(seen, is_first_run):
     L'ID usato per il tracciamento è il link diretto al PDF.
     """
     new_seen = set()
+    source_counts['LND Comunicati'] = 0
 
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (compatible; RegginaNewsMonitor/1.0)'}
@@ -479,6 +522,7 @@ def check_lnd_comunicati(seen, is_first_run):
                     'link': href
                 })
 
+        source_counts['LND Comunicati'] = len(comunicati)
         print(f"LND Comunicati: trovati {len(comunicati)} comunicati")
 
         for comunicato in comunicati:
@@ -518,6 +562,7 @@ def check_all():
     new_seen |= check_lnd_comunicati(seen, is_first_run)
 
     save_seen(new_seen)
+    check_health(source_counts)
     print(f"Articoli/comunicati totali tracciati: {len(new_seen)}")
 
 
