@@ -44,5 +44,6 @@ jobs:
           git config --local user.name "GitHub Action"
           git add seen_articles.json
           if [ -f articoli_log.json ]; then git add articoli_log.json; fi
+          if [ -f stato_fonti.json ]; then git add stato_fonti.json; fi
           git diff --staged --quiet || git commit -m "Update seen articles [skip ci]"
           git push
