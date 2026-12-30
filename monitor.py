@@ -19,6 +19,7 @@ RN_DISPATCH_TOKEN = os.environ.get('RN_DISPATCH_TOKEN')
 WHATSAPP_REPO = 'regginanetwork/rn-whatsapp'
 WHATSAPP_WORKFLOW_FORMAZIONI = 'pubblica-formazioni.yml'
 WHATSAPP_WORKFLOW_CONVOCATI = 'salva-convocati.yml'
+WHATSAPP_WORKFLOW_COMUNICATO = 'pubblica-comunicato.yml'
 WHATSAPP_REF = 'main'
 FORMAZIONI_SOURCE = 'Reggina Ufficiale'
 FORMAZIONI_TITLE_RE = re.compile(r',\s*le formazioni ufficiali', re.IGNORECASE)
@@ -28,6 +29,21 @@ CONVOCATI_TITLE_RE = re.compile(r'^[^,]+-[^,]+,\s*i convocati', re.IGNORECASE)
 FORMAZIONI_MAX_AGE_MINUTES = 180
 # I convocati escono il giorno prima: li salvo se l'articolo ha meno di 24 ore
 CONVOCATI_MAX_AGE_MINUTES = 24 * 60
+# Comunicati di mercato (chi arriva e chi va via). Il titolo non basta ("Comunicato Marco Baldan"):
+# si guarda la formula con cui il club apre il testo, ad esempio
+# "AS Reggina 1914 comunica la cessione a titolo definitivo ... del calciatore ...".
+MERCATO_RE = re.compile(
+    r'^(?:la |l\W)?(?:a\.?s\.? )?reggina(?: 1914)? (?:comunica|annuncia|rende noto)\b.{0,120}?'
+    r'(?:acquisi|tesserament|tesserato|cession|cedut|prestito|titolo temporaneo|trasferiment'
+    r'|risolto|risoluzione|rescission|svincol)'
+    r'.{0,140}?\b(?:calciator|giocator|portier|difensor|centrocampist|attaccant|terzin|estern)',
+    re.IGNORECASE
+)
+# Restano fuori i rinnovi, le giovanili e lo staff
+MERCATO_ESCLUSI_RE = re.compile(
+    r'rinnov|prolunga|nuovo contratto|settore giovanile|juniores|under \d|allenator|direttore', re.IGNORECASE
+)
+MERCATO_MAX_AGE_MINUTES = 180
 
 RSS_FEEDS = [
     {
@@ -252,6 +268,21 @@ def is_convocati_article(source, entry):
     return bool(CONVOCATI_TITLE_RE.search(entry.get('title', '')))
 
 
+def is_mercato_article(source, entry):
+    """True solo per i comunicati del sito ufficiale su un calciatore della prima squadra che arriva o va via."""
+    if source != FORMAZIONI_SOURCE:
+        return False
+    if 'reggina1914.it' not in entry.get('link', ''):
+        return False
+    inizio = _clean_summary(entry.get('summary', ''))
+    formula = MERCATO_RE.search(inizio)
+    if not formula:
+        return False
+    # le esclusioni valgono per il titolo e per la formula, non per il resto del testo
+    # (un nuovo acquisto può essere "cresciuto nel settore giovanile")
+    return not MERCATO_ESCLUSI_RE.search(entry.get('title', '') + ' ' + formula.group(0))
+
+
 def is_recent(entry, max_minutes):
     """True se l'articolo è stato pubblicato negli ultimi max_minutes minuti (data del feed, in UTC)."""
     published = entry.get('published_parsed') or entry.get('updated_parsed')
@@ -399,6 +430,14 @@ def check_feeds(seen, is_first_run):
                         )
                     else:
                         print(f"Convocati non recenti, salvataggio non avviato: {title}")
+                # Arrivi e partenze: avvia la pubblicazione del comunicato sul canale WhatsApp
+                elif is_mercato_article(source, entry):
+                    if is_recent(entry, MERCATO_MAX_AGE_MINUTES):
+                        trigger_workflow(
+                            WHATSAPP_WORKFLOW_COMUNICATO, 'url_comunicato', link, title, 'Post del comunicato'
+                        )
+                    else:
+                        print(f"Comunicato di mercato non recente, post non avviato: {title}")
 
         except Exception as e:
             print(f"Errore con {source}: {e}")
